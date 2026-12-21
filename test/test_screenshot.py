@@ -1,6 +1,8 @@
 import os
 import pytest
 from selenium import webdriver
+from selenium.common.exceptions import TimeoutException
+from selenium.webdriver.support.ui import WebDriverWait
 from Screenshot import Screenshot
 
 TEST_URL = "https://en.wikipedia.org/wiki/Python_(programming_language)"
@@ -13,6 +15,15 @@ def driver():
     options.add_argument("--disable-gpu")
     driver = webdriver.Chrome(options=options)
     driver.get(TEST_URL)
+    # Wikipedia sometimes answers CI machines with an error or check page
+    # instead of the article; that's not a bug in this package, so skip
+    try:
+        WebDriverWait(driver, 15).until(
+            lambda d: d.find_elements("css selector", ".infobox"))
+    except TimeoutException:
+        title = driver.title
+        driver.quit()
+        pytest.skip(f"Wikipedia did not serve the article (page title: {title!r})")
     yield driver
     driver.quit()
 
