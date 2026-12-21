@@ -20,11 +20,12 @@ def _png(w=PAGE_W, h=PAGE_H, color="white"):
 class FakeChrome:
     """Records scripts and CDP calls like a Chromium driver."""
 
-    def __init__(self, fail_capture=False, rect=(1, 1, 10, 10)):
+    def __init__(self, fail_capture=False, rect=(1, 1, 10, 10), layout=(PAGE_W, PAGE_H)):
         self.scripts = []
         self.cdp = []
         self.fail_capture = fail_capture
         self.rect = list(rect)
+        self.layout = layout  # None: old Chrome without cssContentSize
 
     def execute_script(self, script, *args):
         self.scripts.append((script, args))
@@ -43,6 +44,9 @@ class FakeChrome:
                 raise RuntimeError("capture failed")
             clip = params["clip"]
             return {"data": base64.b64encode(_png(int(clip["width"]), int(clip["height"]))).decode()}
+        if cmd == "Page.getLayoutMetrics" and self.layout:
+            return {"cssContentSize": {"x": 0, "y": 0,
+                                       "width": self.layout[0], "height": self.layout[1]}}
         return {}
 
     def cdp_names(self):
@@ -124,6 +128,39 @@ def test_full_page_does_not_resize_viewport(tmp_path):
     assert shot["clip"] == {"x": 0, "y": 0, "width": PAGE_W, "height": PAGE_H, "scale": 1}
 
 
+def test_full_page_size_from_layout_metrics(tmp_path):
+    d = FakeChrome(layout=(50.2, 60.7))
+    Screenshot(d, scroll_pause=0).capture_full_page(str(tmp_path / "a.png"), hide_selectors=[])
+    clip = dict(d.cdp)["Page.captureScreenshot"]["clip"]
+    assert (clip["width"], clip["height"]) == (51, 61)  # rounded up, nothing cut off
+    assert not any("scrollWidth" in s for s, _ in d.scripts)
+
+
+def test_old_chrome_without_css_content_size_is_rejected(tmp_path):
+    d = FakeChrome(layout=None)
+    with pytest.raises(NotImplementedError, match="Chrome or Edge 100"):
+        Screenshot(d, scroll_pause=0).capture_full_page(str(tmp_path / "a.png"), hide_selectors=[])
+    assert "Page.captureScreenshot" not in d.cdp_names()
+
+
+def test_full_page_taller_than_chrome_limit_is_captured_in_strips(tmp_path):
+    d = FakeChrome(layout=(PAGE_W, 40000))
+    out = tmp_path / "a.png"
+    Screenshot(d, scroll_pause=0).capture_full_page(str(out), hide_selectors=[])
+    clips = [p["clip"] for c, p in d.cdp if c == "Page.captureScreenshot"]
+    assert [(c["y"], c["height"]) for c in clips] == [(0, 16384), (16384, 16384), (32768, 7232)]
+    assert Image.open(out).size == (PAGE_W, 40000)
+    # one override around all strips, cleared once at the end
+    assert d.cdp_names().count("Emulation.setDeviceMetricsOverride") == 1
+    assert d.cdp_names()[-1] == "Emulation.clearDeviceMetricsOverride"
+
+
+def test_full_page_at_chrome_limit_is_one_capture(tmp_path):
+    d = FakeChrome(layout=(PAGE_W, 16384))
+    Screenshot(d, scroll_pause=0).capture_full_page(str(tmp_path / "a.png"), hide_selectors=[])
+    assert d.cdp_names().count("Page.captureScreenshot") == 1
+
+
 def test_full_page_scrolls_back_to_top_before_capture(tmp_path):
     d = FakeChrome()
     Screenshot(d, scroll_pause=0).capture_full_page(str(tmp_path / "a.png"), hide_selectors=[])
@@ -166,6 +203,13 @@ def test_full_page_default_hide_selectors_still_applied(tmp_path):
 
 def test_full_page_firefox(tmp_path):
     d = FakeFirefox()
+    out = tmp_path / "ff.png"
+    Screenshot(d, scroll_pause=0).capture_full_page(str(out), hide_selectors=[])
+    assert Image.open(out).size == (PAGE_W, PAGE_H)
+
+
+def test_full_page_firefox_hidpi_scaled_to_css_px(tmp_path):
+    d = FakeFirefox(image_scale=2)
     out = tmp_path / "ff.png"
     Screenshot(d, scroll_pause=0).capture_full_page(str(out), hide_selectors=[])
     assert Image.open(out).size == (PAGE_W, PAGE_H)

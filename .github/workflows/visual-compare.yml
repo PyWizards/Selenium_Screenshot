@@ -1,4 +1,4 @@
-name: Visual compare (old vs new)
+name: Visual compare (Chrome and Firefox)
 
 on:
   workflow_dispatch:
@@ -19,7 +19,7 @@ jobs:
         pip install -r requirements.txt pytest
     - name: Browser tests on local pages (Chrome + Firefox)
       run: pytest -v test/test_browsers.py test/test_fixes_offline.py
-    - name: Old vs new screenshots
+    - name: Real-browser screenshots
       if: always()
       run: python -m test.visual.compare visual-out
     - name: Print previews to log

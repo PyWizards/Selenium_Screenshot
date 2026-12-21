@@ -1,3 +1,4 @@
+import math
 import time
 import base64
 from io import BytesIO
@@ -16,6 +17,13 @@ _PAGE_SIZE_JS = """
         Math.max(document.body.scrollHeight, document.documentElement.scrollHeight)
     ];
 """
+
+# Oldest Chrome/Edge supported; older versions lack the CDP features used here
+MIN_CHROMIUM_VERSION = 100
+
+# Chrome can't render one capture taller than this: past it the image repeats
+# from the top. Taller clips are captured in strips of this height and joined.
+_MAX_CAPTURE_PX = 16384
 
 # Hide CSS selectors and WebElements in one call. Selectors are passed as
 # arguments, never pasted into the script, so quotes in them can't break it.
@@ -63,6 +71,16 @@ class Screenshot:
             last_height = new_height
 
     def _get_page_dimensions(self):
+        # Chromium: ask the browser for the document size (CSS px) instead of
+        # trusting scrollWidth/scrollHeight, which odd overflow can skew
+        if self._is_chromium():
+            metrics = self.driver.execute_cdp_cmd("Page.getLayoutMetrics", {}) or {}
+            size = metrics.get("cssContentSize")
+            if not size:
+                raise NotImplementedError(
+                    "Selenium-Screenshot needs Chrome or Edge %d or newer" % MIN_CHROMIUM_VERSION)
+            # round first so float noise (1000.0000001) does not add a blank pixel
+            return math.ceil(round(size["width"], 3)), math.ceil(round(size["height"], 3))
         width, height = self.driver.execute_script(_PAGE_SIZE_JS)
         return width, height
 
@@ -82,6 +100,7 @@ class Screenshot:
         The viewport keeps its size, so CSS like `100vh` renders as the user
         sees it. Only the device scale factor is pinned to 1 (width/height 0
         mean "leave as is") so output pixels match CSS pixels as before.
+        Clips taller than _MAX_CAPTURE_PX are captured in strips and joined.
         """
         self.driver.execute_cdp_cmd("Emulation.setDeviceMetricsOverride", {
             "width": 0,
@@ -90,19 +109,45 @@ class Screenshot:
             "mobile": False
         })
         time.sleep(0.5)
+        strips = []
         try:
-            data = self.driver.execute_cdp_cmd("Page.captureScreenshot", {
-                "format": "png",
-                "fromSurface": True,
-                "captureBeyondViewport": True,
-                "clip": dict(clip, scale=1)
-            })
+            top, bottom = clip["y"], clip["y"] + clip["height"]
+            while True:
+                height = min(_MAX_CAPTURE_PX, bottom - top)
+                data = self.driver.execute_cdp_cmd("Page.captureScreenshot", {
+                    "format": "png",
+                    "fromSurface": True,
+                    "captureBeyondViewport": True,
+                    "clip": dict(clip, y=top, height=height, scale=1)
+                })
+                strips.append(base64.b64decode(data["data"]))
+                top += height
+                if top >= bottom:
+                    break
         finally:
             self.driver.execute_cdp_cmd("Emulation.clearDeviceMetricsOverride", {})
-        return base64.b64decode(data["data"])
 
-    def _capture_firefox_full_page(self) -> bytes:
-        return self.driver.get_full_page_screenshot_as_png()
+        if len(strips) == 1:
+            return strips[0]
+        images = [Image.open(BytesIO(strip)) for strip in strips]
+        joined = Image.new(images[0].mode, (images[0].width, sum(i.height for i in images)))
+        y = 0
+        for image in images:
+            joined.paste(image, (0, y))
+            y += image.height
+        buf = BytesIO()
+        # Fast compression: full level costs seconds on a 30k px page for a few % size
+        joined.save(buf, format="PNG", compress_level=1)
+        return buf.getvalue()
+
+    def _capture_firefox_full_page(self) -> Image.Image:
+        """Full page from Firefox, scaled to CSS px like the Chromium path."""
+        image = Image.open(BytesIO(self.driver.get_full_page_screenshot_as_png()))
+        page_w, _ = self._get_page_dimensions()
+        # Only rescale on a real HiDPI ratio, not a 1 px rounding difference
+        if page_w and abs(image.width - page_w) > 1:
+            image = image.resize((page_w, round(image.height * page_w / image.width)))
+        return image
 
     @staticmethod
     def _save_png(png_data: bytes, output_path):
@@ -115,8 +160,8 @@ class Screenshot:
 
     def _unsupported(self):
         raise NotImplementedError(
-            "Selenium-Screenshot needs a Chromium-based driver (Chrome, Edge) "
-            "or Firefox; got %s" % type(self.driver).__name__)
+            "Selenium-Screenshot needs Chrome or Edge %d+ or Firefox; got %s"
+            % (MIN_CHROMIUM_VERSION, type(self.driver).__name__))
 
     # --------------------------------------------------------------- public API
 
@@ -131,12 +176,12 @@ class Screenshot:
         if self._is_chromium():
             width, height = self._get_page_dimensions()
             png_data = self._capture_chromium({"x": 0, "y": 0, "width": width, "height": height})
+            self._save_png(png_data, output_path)
         elif hasattr(self.driver, "get_full_page_screenshot_as_png"):
-            png_data = self._capture_firefox_full_page()
+            self._capture_firefox_full_page().save(output_path)
         else:
             self._unsupported()
 
-        self._save_png(png_data, output_path)
         print(f"[✓] Full-page screenshot saved to: {output_path}")
 
     def capture_element(self, element: WebElement, output_path="element.png", padding=0):
@@ -170,11 +215,7 @@ class Screenshot:
                 canvas.paste(part, (cl - left, ct - top))
                 canvas.save(output_path)
         elif hasattr(self.driver, "get_full_page_screenshot_as_png"):
-            image = Image.open(BytesIO(self._capture_firefox_full_page()))
-            page_w, _ = self._get_page_dimensions()
-            scale = image.width / page_w if page_w else 1
-            if scale != 1:
-                image = image.resize((round(image.width / scale), round(image.height / scale)))
+            image = self._capture_firefox_full_page()
             image.crop((left, top, right, bottom)).save(output_path)
         else:
             self._unsupported()

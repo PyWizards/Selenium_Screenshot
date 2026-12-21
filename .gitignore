@@ -5,3 +5,5 @@ build/
 dist/
 .pytest_cache/
 .venv/
+visual-out/
+.DS_Store

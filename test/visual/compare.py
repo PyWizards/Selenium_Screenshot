@@ -1,8 +1,7 @@
-"""Old vs new screenshot comparison. Run: python -m test.visual.compare OUT_DIR
+"""Real-browser screenshot check. Run: python -m test.visual.compare OUT_DIR
 
-Saves each capture as PNG, a side-by-side preview per case, and results.md
-with sizes and timings. Chrome runs old and new; Firefox runs new only
-(the old code did not support Firefox).
+Captures each case in Chrome and Firefox, saves each capture as PNG, a
+side-by-side preview per case, and results.md with sizes, timings and errors.
 """
 import json
 import sys
@@ -10,11 +9,10 @@ import time
 import traceback
 from pathlib import Path
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageChops, ImageDraw
 from selenium import webdriver
 
 from Screenshot import Screenshot
-from test.visual.legacy import LegacyScreenshot
 
 PAGES = Path(__file__).resolve().parent.parent / "pages"
 WIKI = "https://en.wikipedia.org/wiki/Python_(programming_language)"
@@ -49,17 +47,36 @@ def firefox():
     return d
 
 
-def run(driver, cls, case, out_png):
+def run(driver, case, out_png):
     name, url, kind, arg, pad = case
     driver.get(url)
     time.sleep(1)
-    ss = cls(driver, scroll_pause=0.3)
+    ss = Screenshot(driver, scroll_pause=0.3)
     t = time.perf_counter()
     if kind == "full":
         ss.capture_full_page(str(out_png), hide_selectors=arg)
     else:
         ss.capture_element(driver.find_element("css selector", arg), str(out_png), padding=pad)
     return round(time.perf_counter() - t, 2)
+
+
+CHROME_LIMIT = 16384
+# Real full-page captures are huge; they are our own files, not untrusted input
+Image.MAX_IMAGE_PIXELS = None
+
+
+def repeats_past_limit(png):
+    """True when the image restarts from the top at Chrome's 16384 px limit."""
+    with Image.open(png) as img:
+        if img.height <= CHROME_LIMIT:
+            return False
+        band = min(300, img.height - CHROME_LIMIT)
+        top = img.crop((0, 0, img.width, band)).convert("RGB")
+        below = img.crop((0, CHROME_LIMIT, img.width, CHROME_LIMIT + band)).convert("RGB")
+    # A plain one-colour band matches anything plain: no evidence of a repeat
+    if all(lo == hi for lo, hi in top.getextrema()):
+        return False
+    return ImageChops.difference(top, below).getbbox() is None
 
 
 def preview(paths_labels, out, max_h=1600):
@@ -85,23 +102,23 @@ def main(out_dir):
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     results = []
-    runs = [("chrome", "old", chrome, LegacyScreenshot),
-            ("chrome", "new", chrome, Screenshot),
-            ("firefox", "new", firefox, Screenshot)]
-    for browser, version, factory, cls in runs:
+    runs = [("chrome", chrome), ("firefox", firefox)]
+    for browser, factory in runs:
         try:
             driver = factory()
         except Exception as exc:
-            results.append({"browser": browser, "version": version, "case": "*", "error": "start failed: " + str(exc).splitlines()[0][:200]})
+            results.append({"browser": browser, "case": "*", "error": "start failed: " + str(exc).splitlines()[0][:200]})
             continue
         try:
             for case in CASES:
-                png = out / f"{case[0]}__{browser}_{version}.png"
-                row = {"browser": browser, "version": version, "case": case[0]}
+                png = out / f"{case[0]}__{browser}.png"
+                row = {"browser": browser, "case": case[0]}
                 try:
-                    row["seconds"] = run(driver, cls, case, png)
+                    row["seconds"] = run(driver, case, png)
                     row["size"] = list(Image.open(png).size)
                     row["bytes"] = png.stat().st_size
+                    if repeats_past_limit(png):
+                        row["error"] = f"content repeats from the top at {CHROME_LIMIT}px"
                 except Exception as exc:
                     row["error"] = f"{type(exc).__name__}: {str(exc).splitlines()[0][:200]}"
                     traceback.print_exc()
@@ -111,16 +128,15 @@ def main(out_dir):
 
     for case in CASES:
         name = case[0]
-        preview([(out / f"{name}__chrome_old.png", "Chrome OLD"),
-                 (out / f"{name}__chrome_new.png", "Chrome NEW"),
-                 (out / f"{name}__firefox_new.png", "Firefox NEW")],
+        preview([(out / f"{name}__chrome.png", "Chrome"),
+                 (out / f"{name}__firefox.png", "Firefox")],
                 out / f"compare__{name}.png")
 
     (out / "results.json").write_text(json.dumps(results, indent=2))
-    lines = ["| case | browser | version | size | seconds | error |", "|---|---|---|---|---|---|"]
+    lines = ["| case | browser | size | seconds | error |", "|---|---|---|---|---|"]
     for r in results:
         size = "x".join(map(str, r.get("size", []))) or "-"
-        lines.append(f"| {r['case']} | {r['browser']} | {r['version']} | {size} | {r.get('seconds', '-')} | {r.get('error', '')} |")
+        lines.append(f"| {r['case']} | {r['browser']} | {size} | {r.get('seconds', '-')} | {r.get('error', '')} |")
     (out / "results.md").write_text("\n".join(lines) + "\n")
     print("\n".join(lines))
 

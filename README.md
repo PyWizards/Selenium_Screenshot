@@ -16,7 +16,13 @@ The Selenium Screenshot is used to clip Html pages and elements using Selenium.
 
 `pip install Selenium-Screenshot`
 
-This package supports Python 3.10+ and works with Chrome, Edge (Chromium) and Firefox.
+This package supports Python 3.10+ and works with:
+
+- Chrome or Edge 100 or newer
+- Firefox (current release)
+
+Older Chrome and Edge versions are not supported and raise `NotImplementedError`.
+Remote (Selenium Grid) drivers are not supported yet.
 
 **How to Use:**
 
