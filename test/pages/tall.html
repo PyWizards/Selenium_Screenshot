@@ -1,0 +1,18 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Tall page</title>
+<style>
+  body { margin: 0; font: 28px sans-serif; }
+  .band { height: 500px; display: flex; align-items: center; justify-content: center; color: #fff; }
+</style></head>
+<body>
+<script>
+  // 24 bands x 500px = 12000px, each a different colour and numbered so a cut or repeat is easy to see
+  for (let i = 0; i < 24; i++) {
+    const d = document.createElement('div');
+    d.className = 'band';
+    d.style.background = `hsl(${i * 15}, 70%, 40%)`;
+    d.textContent = `Band ${i + 1} of 24 (y = ${i * 500}px)`;
+    document.body.appendChild(d);
+  }
+</script>
+</body></html>

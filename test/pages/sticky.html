@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Sticky header</title>
+<style>
+  body { margin: 0; font: 22px sans-serif; padding-top: 80px; }
+  #fixed { position: fixed; top: 0; left: 0; right: 0; height: 80px; background: rgb(0, 0, 200);
+           color: #fff; display: flex; align-items: center; padding-left: 20px; z-index: 10; }
+  #nav { position: sticky; top: 80px; height: 40px; background: rgb(0, 160, 0); color: #fff; padding-left: 20px; }
+  p { margin: 0; height: 300px; padding: 20px; border-bottom: 2px solid #999; background: #fff; }
+</style></head>
+<body>
+  <div id="fixed">Fixed header (position: fixed)</div>
+  <div id="nav">Sticky nav (position: sticky)</div>
+  <script>
+    for (let i = 1; i <= 20; i++) {
+      const p = document.createElement('p'); p.textContent = 'Paragraph ' + i; document.body.appendChild(p);
+    }
+  </script>
+  <div id="cookie" style="position:fixed;bottom:0;left:0;right:0;height:60px;background:#fc0;">Cookie banner (hidden by test)</div>
+</body></html>

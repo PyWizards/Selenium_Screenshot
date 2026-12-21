@@ -13,7 +13,7 @@ with open(os.path.join(HERE, "README.md")) as fid:
 # This call to setup() does all the work
 setup(
     name="Selenium-Screenshot",
-    version="3.0.0",
+    version="4.0.0",
     description="This package is used to Clipped Images of Html Elements of Selenium Webdriver",
     long_description=README,
     long_description_content_type="text/markdown",
@@ -29,9 +29,10 @@ setup(
         "Programming Language :: Python :: 3.10",
         "Programming Language :: Python :: 3.11",
         "Programming Language :: Python :: 3.12",
+        "Programming Language :: Python :: 3.13",
     ],
     include_package_data=True,
-    install_requires=["Pillow", "selenium"],
-    packages=find_packages(exclude=("tests",)),
+    install_requires=["Pillow>=9.1", "selenium>=4.11"],
+    packages=find_packages(exclude=("test", "test.*", "tests", "tests.*", "examples")),
 
 )

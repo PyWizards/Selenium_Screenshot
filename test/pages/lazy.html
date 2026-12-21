@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Lazy load</title>
+<style>
+  body { margin: 0; font: 22px sans-serif; }
+  .item { height: 400px; border-bottom: 2px solid #555; padding: 20px; background: #ddd; }
+  .item.loaded { background: rgb(0, 150, 150); color: #fff; }
+  #sentinel { height: 10px; }
+</style></head>
+<body>
+  <div id="list"></div>
+  <div id="sentinel"></div>
+  <script>
+    // Starts with 3 items; each time the bottom comes into view 3 more load, 4 rounds in all (15 items)
+    let n = 0, rounds = 0;
+    const list = document.getElementById('list');
+    function add(k) {
+      for (let i = 0; i < k; i++) {
+        const d = document.createElement('div');
+        d.className = 'item'; n++; d.textContent = 'Item ' + n + ' (waiting to load)';
+        list.appendChild(d);
+        // "image" fills in only once scrolled into view
+        new IntersectionObserver((entries, obs) => {
+          if (entries[0].isIntersecting) { d.classList.add('loaded'); d.textContent = 'Item ' + d.textContent.split(' ')[1] + ' loaded'; obs.disconnect(); }
+        }).observe(d);
+      }
+    }
+    add(3);
+    new IntersectionObserver(entries => {
+      if (entries[0].isIntersecting && rounds < 4) { rounds++; setTimeout(() => add(3), 100); }
+    }).observe(document.getElementById('sentinel'));
+  </script>
+</body></html>
