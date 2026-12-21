@@ -215,3 +215,17 @@ def test_element_firefox_crops_and_handles_hidpi(tmp_path):
     out = tmp_path / "e.png"
     Screenshot(d, scroll_pause=0).capture_element(FakeElement(), str(out), padding=1)
     assert Image.open(out).size == (12, 12)
+
+
+def test_firefox_with_cdp_stub_uses_firefox_path(tmp_path):
+    """Newer Selenium gives Firefox an execute_cdp_cmd that only raises."""
+    class NewFirefox(FakeFirefox):
+        capabilities = {"browserName": "firefox"}
+
+        def execute_cdp_cmd(self, cmd, params):
+            raise RuntimeError("CDP support for Firefox has been removed.")
+
+    d = NewFirefox()
+    Screenshot(d, scroll_pause=0).capture_full_page(str(tmp_path / "ff.png"), hide_selectors=[])
+    Screenshot(d, scroll_pause=0).capture_element(FakeElement(), str(tmp_path / "e.png"))
+    assert Image.open(tmp_path / "ff.png").size == (PAGE_W, PAGE_H)

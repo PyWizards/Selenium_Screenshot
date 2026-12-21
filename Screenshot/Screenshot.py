@@ -66,8 +66,15 @@ class Screenshot:
         width, height = self.driver.execute_script(_PAGE_SIZE_JS)
         return width, height
 
+    def _is_firefox(self) -> bool:
+        # Newer Selenium gives Firefox an execute_cdp_cmd that only raises, so
+        # check the browser name before looking for CDP
+        caps = getattr(self.driver, "capabilities", None) or {}
+        return (caps.get("browserName", "").lower() == "firefox"
+                and hasattr(self.driver, "get_full_page_screenshot_as_png"))
+
     def _is_chromium(self) -> bool:
-        return hasattr(self.driver, "execute_cdp_cmd")
+        return not self._is_firefox() and hasattr(self.driver, "execute_cdp_cmd")
 
     def _capture_chromium(self, clip: dict) -> bytes:
         """Capture `clip` (page coordinates, CSS px) as PNG bytes via CDP.
