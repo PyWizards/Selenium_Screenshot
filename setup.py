@@ -31,7 +31,7 @@ setup(
         "Programming Language :: Python :: 3.12",
     ],
     include_package_data=True,
-    install_requires=["Pillow", "selenium"],
-    packages=find_packages(exclude=("tests",)),
+    install_requires=["Pillow>=9.0", "selenium>=4.0"],
+    packages=find_packages(exclude=("test", "test.*", "tests", "tests.*", "examples")),
 
 )

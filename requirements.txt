@@ -1,2 +1,2 @@
-selenium
-pillow
+selenium>=4.0
+pillow>=9.0

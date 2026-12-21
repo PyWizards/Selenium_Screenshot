@@ -1,34 +1,56 @@
 import time
 import base64
 from io import BytesIO
+from typing import TYPE_CHECKING, Iterable, Optional, Union
+
 from PIL import Image
-from selenium import webdriver
 from selenium.webdriver.remote.webelement import WebElement
 
+if TYPE_CHECKING:  # only for type hints, avoids importing every driver at runtime
+    from selenium.webdriver.remote.webdriver import WebDriver
+
+# One round trip for the full document size
+_PAGE_SIZE_JS = """
+    return [
+        Math.max(document.body.scrollWidth, document.documentElement.scrollWidth),
+        Math.max(document.body.scrollHeight, document.documentElement.scrollHeight)
+    ];
+"""
+
+# Hide CSS selectors and WebElements in one call. Selectors are passed as
+# arguments, never pasted into the script, so quotes in them can't break it.
+_HIDE_JS = """
+    const selectors = arguments[0], elements = arguments[1];
+    selectors.forEach(sel => {
+        document.querySelectorAll(sel).forEach(el => { el.style.display = "none"; });
+    });
+    elements.forEach(el => { el.style.display = "none"; });
+"""
+
+# Element box in page (document) coordinates
+_ELEMENT_RECT_JS = """
+    const r = arguments[0].getBoundingClientRect();
+    return [r.left + window.scrollX, r.top + window.scrollY, r.width, r.height];
+"""
+
+
 class Screenshot:
-    def __init__(self, driver: webdriver.Chrome, scroll_pause: float = 0.3):
+    def __init__(self, driver: "WebDriver", scroll_pause: float = 0.3):
         self.driver = driver
         self.scroll_pause = scroll_pause
 
-    def hide_elements(self, elements_or_selectors):
+    # ------------------------------------------------------------------ helpers
+
+    def hide_elements(self, elements_or_selectors: Optional[Iterable[Union[str, WebElement]]]):
         """Hide elements via CSS selector or WebElement objects."""
         if not elements_or_selectors:
             return
 
-        for item in elements_or_selectors:
-            if isinstance(item, str):
-                # Hide by CSS selector
-                # Pass the selector as an argument so quotes in it can't break the script
-                self.driver.execute_script("""
-                        document.querySelectorAll(arguments[0]).forEach(el => {
-                            el.style.display = "none";
-                        });
-                    """, item)
-            elif isinstance(item, WebElement):
-                # Hide specific element directly
-                self.driver.execute_script("""
-                        arguments[0].style.display = "none";
-                    """, item)
+        items = list(elements_or_selectors)
+        selectors = [item for item in items if isinstance(item, str)]
+        elements = [item for item in items if isinstance(item, WebElement)]
+        if selectors or elements:
+            self.driver.execute_script(_HIDE_JS, selectors, elements)
 
     def _scroll_to_bottom(self):
         last_height = 0
@@ -41,84 +63,113 @@ class Screenshot:
             last_height = new_height
 
     def _get_page_dimensions(self):
-        width = self.driver.execute_script("return Math.max(document.body.scrollWidth, document.documentElement.scrollWidth);")
-        height = self.driver.execute_script("return Math.max(document.body.scrollHeight, document.documentElement.scrollHeight);")
+        width, height = self.driver.execute_script(_PAGE_SIZE_JS)
         return width, height
+
+    def _is_chromium(self) -> bool:
+        return hasattr(self.driver, "execute_cdp_cmd")
+
+    def _capture_chromium(self, clip: dict) -> bytes:
+        """Capture `clip` (page coordinates, CSS px) as PNG bytes via CDP.
+
+        The viewport keeps its size, so CSS like `100vh` renders as the user
+        sees it. Only the device scale factor is pinned to 1 (width/height 0
+        mean "leave as is") so output pixels match CSS pixels as before.
+        """
+        self.driver.execute_cdp_cmd("Emulation.setDeviceMetricsOverride", {
+            "width": 0,
+            "height": 0,
+            "deviceScaleFactor": 1,
+            "mobile": False
+        })
+        time.sleep(0.5)
+        try:
+            data = self.driver.execute_cdp_cmd("Page.captureScreenshot", {
+                "format": "png",
+                "fromSurface": True,
+                "captureBeyondViewport": True,
+                "clip": dict(clip, scale=1)
+            })
+        finally:
+            self.driver.execute_cdp_cmd("Emulation.clearDeviceMetricsOverride", {})
+        return base64.b64decode(data["data"])
+
+    def _capture_firefox_full_page(self) -> bytes:
+        return self.driver.get_full_page_screenshot_as_png()
+
+    @staticmethod
+    def _save_png(png_data: bytes, output_path):
+        """Write PNG bytes as is when the target is .png, else convert with Pillow."""
+        if str(output_path).lower().endswith(".png"):
+            with open(output_path, "wb") as fh:
+                fh.write(png_data)
+        else:
+            Image.open(BytesIO(png_data)).save(output_path)
+
+    def _unsupported(self):
+        raise NotImplementedError(
+            "Selenium-Screenshot needs a Chromium-based driver (Chrome, Edge) "
+            "or Firefox; got %s" % type(self.driver).__name__)
+
+    # --------------------------------------------------------------- public API
 
     def capture_full_page(self, output_path="screenshot.png", hide_selectors=None):
         if hide_selectors is None:
             hide_selectors = ["#mw-head", "#mw-panel", ".vector-sticky-header"]
         self.hide_elements(hide_selectors)
         self._scroll_to_bottom()
+        # Back to the top so fixed/sticky elements render once, at the top
+        self.driver.execute_script("window.scrollTo(0, 0);")
 
-        width, height = self._get_page_dimensions()
+        if self._is_chromium():
+            width, height = self._get_page_dimensions()
+            png_data = self._capture_chromium({"x": 0, "y": 0, "width": width, "height": height})
+        elif hasattr(self.driver, "get_full_page_screenshot_as_png"):
+            png_data = self._capture_firefox_full_page()
+        else:
+            self._unsupported()
 
-        # Force the viewport size using Chrome DevTools Protocol
-        self.driver.execute_cdp_cmd("Emulation.setDeviceMetricsOverride", {
-            "width": width,
-            "height": height,
-            "deviceScaleFactor": 1,
-            "mobile": False
-        })
-        time.sleep(0.5)
-
-        # Take screenshot using CDP, then always undo the viewport override
-        try:
-            screenshot_data = self.driver.execute_cdp_cmd("Page.captureScreenshot", {
-                "format": "png",
-                "fromSurface": True,
-                "captureBeyondViewport": True
-            })
-        finally:
-            self.driver.execute_cdp_cmd("Emulation.clearDeviceMetricsOverride", {})
-
-        # Decode and save
-        image_data = base64.b64decode(screenshot_data['data'])
-        image = Image.open(BytesIO(image_data))
-        image.save(output_path)
-
+        self._save_png(png_data, output_path)
         print(f"[✓] Full-page screenshot saved to: {output_path}")
 
     def capture_element(self, element: WebElement, output_path="element.png", padding=0):
-        """Capture full-width screenshot of a specific element using full-page technique."""
+        """Capture a screenshot of a specific element, with optional padding."""
         # Ensure lazy content is loaded
         self.driver.execute_script("arguments[0].scrollIntoView({block: 'center'});", element)
         time.sleep(self.scroll_pause)
+        # Back to the top so fixed/sticky elements sit at the page top, not over the element
+        self.driver.execute_script("window.scrollTo(0, 0);")
 
-        # Get page size and set viewport to full page (CDP method)
-        total_width = self.driver.execute_script(
-            "return Math.max(document.body.scrollWidth, document.documentElement.scrollWidth);")
-        total_height = self.driver.execute_script(
-            "return Math.max(document.body.scrollHeight, document.documentElement.scrollHeight);")
+        x, y, w, h = self.driver.execute_script(_ELEMENT_RECT_JS, element)
+        left = round(x) - padding
+        top = round(y) - padding
+        right = int(round(x) + w) + padding
+        bottom = int(round(y) + h) + padding
+        out_w, out_h = right - left, bottom - top
 
-        self.driver.execute_cdp_cmd("Emulation.setDeviceMetricsOverride", {
-            "width": total_width,
-            "height": total_height,
-            "deviceScaleFactor": 1,
-            "mobile": False
-        })
-        time.sleep(0.5)
+        if self._is_chromium():
+            page_w, page_h = self._get_page_dimensions()
+            # Only ask Chrome for the part inside the page; padding outside it
+            # is filled black, exactly like Pillow's crop used to do
+            cl, ct = max(left, 0), max(top, 0)
+            cr, cb = min(right, page_w), min(bottom, page_h)
+            png_data = self._capture_chromium(
+                {"x": cl, "y": ct, "width": max(cr - cl, 1), "height": max(cb - ct, 1)})
+            if (cl, ct, cr, cb) == (left, top, right, bottom):
+                self._save_png(png_data, output_path)
+            else:
+                part = Image.open(BytesIO(png_data))
+                canvas = Image.new(part.mode, (out_w, out_h))
+                canvas.paste(part, (cl - left, ct - top))
+                canvas.save(output_path)
+        elif hasattr(self.driver, "get_full_page_screenshot_as_png"):
+            image = Image.open(BytesIO(self._capture_firefox_full_page()))
+            page_w, _ = self._get_page_dimensions()
+            scale = image.width / page_w if page_w else 1
+            if scale != 1:
+                image = image.resize((round(image.width / scale), round(image.height / scale)))
+            image.crop((left, top, right, bottom)).save(output_path)
+        else:
+            self._unsupported()
 
-        # Take full screenshot using CDP; read the element position while the
-        # override is still active, then always undo it
-        try:
-            screenshot_data = self.driver.execute_cdp_cmd("Page.captureScreenshot", {
-                "format": "png",
-                "fromSurface": True,
-                "captureBeyondViewport": True
-            })
-            location = element.location_once_scrolled_into_view
-            size = element.size
-        finally:
-            self.driver.execute_cdp_cmd("Emulation.clearDeviceMetricsOverride", {})
-        png_data = base64.b64decode(screenshot_data['data'])
-        image = Image.open(BytesIO(png_data))
-
-        left = int(location['x']) - padding
-        top = int(location['y']) - padding
-        right = int(location['x'] + size['width']) + padding
-        bottom = int(location['y'] + size['height']) + padding
-
-        cropped = image.crop((left, top, right, bottom))
-        cropped.save(output_path)
         print(f"[✓] Element screenshot saved to: {output_path}")
