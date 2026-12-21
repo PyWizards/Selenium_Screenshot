@@ -179,45 +179,14 @@ class Screenshot:
             image = image.resize((page_w, round(image.height * page_w / image.width)))
         return image
 
-    @staticmethod
-    def _save_png(png_data: bytes, output_path):
-        """Write PNG bytes as is when the target is .png, else convert with Pillow."""
-        if str(output_path).lower().endswith(".png"):
-            with open(output_path, "wb") as fh:
-                fh.write(png_data)
-        else:
-            Image.open(BytesIO(png_data)).save(output_path)
-
-    @staticmethod
-    def _padded_box(rect, padding):
-        """Element rect (x, y, w, h) to an integer box, same rounding as the old crop."""
-        x, y, w, h = rect
-        return (round(x) - padding, round(y) - padding,
-                int(round(x) + w) + padding, int(round(y) + h) + padding)
-
-    def _unsupported(self):
-        raise NotImplementedError(
-            "Selenium-Screenshot needs Chrome or Edge %d+ or Firefox; got %s"
-            % (MIN_CHROMIUM_VERSION, type(self.driver).__name__))
-
-    # --------------------------------------------------------------- public API
-
-    def capture_full_page(self, output_path="screenshot.png", hide_selectors=None):
-        if hide_selectors is None:
-            hide_selectors = ["#mw-head", "#mw-panel", ".vector-sticky-header"]
-        self.hide_elements(hide_selectors)
-        self._scroll_to_bottom()
-        # Back to the top so fixed/sticky elements render once, at the top
-        self.driver.execute_script("window.scrollTo(0, 0);")
-
-        if self._is_chromium():
-            width, height = self._get_page_dimensions()
-            png_data = self._capture_chromium({"x": 0, "y": 0, "width": width, "height": height})
-            self._save_png(png_data, output_path)
-        elif hasattr(self.driver, "get_full_page_screenshot_as_png"):
-            self._capture_firefox_full_page().save(output_path)
-        else:
-            self._unsupported()
+        # Decode and save
+        image_data = base64.b64decode(screenshot_data['data'])
+        image = Image.open(BytesIO(image_data))
+        image.save(output_path)
+        
+        # restore viewport size
+        self.driver.execute_cdp_cmd("Emulation.clearDeviceMetricsOverride", {})
+        time.sleep(0.5)  # wait render
 
         print(f"[✓] Full-page screenshot saved to: {output_path}")
 
@@ -268,4 +237,6 @@ class Screenshot:
         else:
             self._unsupported()
 
+        cropped = image.crop((left, top, right, bottom))
+        cropped.save(output_path)
         print(f"[✓] Element screenshot saved to: {output_path}")
