@@ -1,0 +1,29 @@
+name: Visual compare (old vs new)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ["feature/**"]
+
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-python@v5
+      with:
+        python-version: "3.12"
+    - name: Install
+      run: |
+        python -m pip install --upgrade pip
+        pip install -r requirements.txt pytest
+    - name: Browser tests on local pages (Chrome + Firefox)
+      run: pytest -v test/test_browsers.py test/test_fixes_offline.py
+    - name: Old vs new screenshots
+      if: always()
+      run: python -m test.visual.compare visual-out
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: visual-compare
+        path: visual-out/
