@@ -22,6 +22,9 @@ jobs:
     - name: Old vs new screenshots
       if: always()
       run: python -m test.visual.compare visual-out
+    - name: Print previews to log
+      if: always()
+      run: python -m test.visual.dump_previews visual-out
     - uses: actions/upload-artifact@v4
       if: always()
       with:
