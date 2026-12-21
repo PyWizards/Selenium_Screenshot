@@ -18,11 +18,12 @@ class Screenshot:
         for item in elements_or_selectors:
             if isinstance(item, str):
                 # Hide by CSS selector
-                self.driver.execute_script(f"""
-                        document.querySelectorAll("{item}").forEach(el => {{
+                # Pass the selector as an argument so quotes in it can't break the script
+                self.driver.execute_script("""
+                        document.querySelectorAll(arguments[0]).forEach(el => {
                             el.style.display = "none";
-                        }});
-                    """)
+                        });
+                    """, item)
             elif isinstance(item, WebElement):
                 # Hide specific element directly
                 self.driver.execute_script("""
@@ -61,12 +62,15 @@ class Screenshot:
         })
         time.sleep(0.5)
 
-        # Take screenshot using CDP
-        screenshot_data = self.driver.execute_cdp_cmd("Page.captureScreenshot", {
-            "format": "png",
-            "fromSurface": True,
-            "captureBeyondViewport": True
-        })
+        # Take screenshot using CDP, then always undo the viewport override
+        try:
+            screenshot_data = self.driver.execute_cdp_cmd("Page.captureScreenshot", {
+                "format": "png",
+                "fromSurface": True,
+                "captureBeyondViewport": True
+            })
+        finally:
+            self.driver.execute_cdp_cmd("Emulation.clearDeviceMetricsOverride", {})
 
         # Decode and save
         image_data = base64.b64decode(screenshot_data['data'])
@@ -95,18 +99,20 @@ class Screenshot:
         })
         time.sleep(0.5)
 
-        # Take full screenshot using CDP
-        screenshot_data = self.driver.execute_cdp_cmd("Page.captureScreenshot", {
-            "format": "png",
-            "fromSurface": True,
-            "captureBeyondViewport": True
-        })
+        # Take full screenshot using CDP; read the element position while the
+        # override is still active, then always undo it
+        try:
+            screenshot_data = self.driver.execute_cdp_cmd("Page.captureScreenshot", {
+                "format": "png",
+                "fromSurface": True,
+                "captureBeyondViewport": True
+            })
+            location = element.location_once_scrolled_into_view
+            size = element.size
+        finally:
+            self.driver.execute_cdp_cmd("Emulation.clearDeviceMetricsOverride", {})
         png_data = base64.b64decode(screenshot_data['data'])
         image = Image.open(BytesIO(png_data))
-
-        # Get element position
-        location = element.location_once_scrolled_into_view
-        size = element.size
 
         left = int(location['x']) - padding
         top = int(location['y']) - padding
