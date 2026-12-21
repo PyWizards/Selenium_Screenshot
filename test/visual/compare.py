@@ -28,6 +28,8 @@ CASES = [
     ("element_corner", (PAGES / "element.html").as_uri(), "element", "#corner", 15),
     ("wikipedia_full", WIKI, "full", [".vector-sticky-header", "#mw-head"], 0),
     ("wikipedia_infobox", WIKI, "element", ".infobox", 5),
+    # Small element on a heavy page: fits on screen, so Chrome's fast path applies
+    ("wikipedia_logo", WIKI, "element", ".infobox-image", 5),
 ]
 
 

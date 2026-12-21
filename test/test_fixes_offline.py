@@ -20,15 +20,18 @@ def _png(w=PAGE_W, h=PAGE_H, color="white"):
 class FakeChrome:
     """Records scripts and CDP calls like a Chromium driver."""
 
-    def __init__(self, fail_capture=False, rect=(1, 1, 10, 10), layout=(PAGE_W, PAGE_H)):
+    def __init__(self, fail_capture=False, rect=(1, 1, 10, 10), layout=(PAGE_W, PAGE_H), in_view=False):
         self.scripts = []
         self.cdp = []
         self.fail_capture = fail_capture
         self.rect = list(rect)
         self.layout = layout  # None: old Chrome without cssContentSize
+        self.in_view = in_view  # element on screen with nothing over it
 
     def execute_script(self, script, *args):
         self.scripts.append((script, args))
+        if "getComputedStyle" in script:
+            return self.rect + [self.in_view]
         if "getBoundingClientRect" in script:
             return self.rect
         if "scrollWidth" in script:
@@ -246,6 +249,27 @@ def test_element_padding_outside_page_is_black(tmp_path):
     assert img.getpixel((10, 10)) == (255, 255, 255)  # inside page -> captured pixels
     clip = dict(d.cdp)["Page.captureScreenshot"]["clip"]
     assert clip == {"x": 0, "y": 0, "width": 15, "height": 15, "scale": 1}
+
+
+def test_element_on_screen_uses_fast_viewport_capture(tmp_path):
+    d = FakeChrome(rect=(3.4, 7.6, 10, 5), in_view=True)
+    out = tmp_path / "e.png"
+    Screenshot(d, scroll_pause=0).capture_element(FakeElement(), str(out), padding=2)
+    shot = dict(d.cdp)["Page.captureScreenshot"]
+    assert shot["captureBeyondViewport"] is False
+    check = [args for s, args in d.scripts if "getComputedStyle" in s]
+    assert check and check[0][1] == 2  # padding reaches the on-screen check
+    assert shot["clip"] == {"x": 1, "y": 6, "width": 14, "height": 9, "scale": 1}
+    assert "window.scrollTo(0, 0);" not in [s for s, _ in d.scripts]  # stays on the element
+    assert d.cdp_names()[-1] == "Emulation.clearDeviceMetricsOverride"
+    assert Image.open(out).size == (14, 9)
+
+
+def test_element_covered_or_off_screen_uses_full_render(tmp_path):
+    d = FakeChrome(in_view=False)
+    Screenshot(d, scroll_pause=0).capture_element(FakeElement(), str(tmp_path / "e.png"))
+    assert dict(d.cdp)["Page.captureScreenshot"]["captureBeyondViewport"] is True
+    assert "window.scrollTo(0, 0);" in [s for s, _ in d.scripts]
 
 
 def test_element_clears_override(tmp_path):

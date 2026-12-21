@@ -7,3 +7,5 @@ dist/
 .venv/
 visual-out/
 .DS_Store
+gecko.log
+.ff-profiles/
