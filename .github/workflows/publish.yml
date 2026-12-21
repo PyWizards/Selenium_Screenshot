@@ -2,7 +2,8 @@ name: Publish to PyPI
 
 # Runs when a version tag such as v4.0.0 is pushed. The tag must point at a
 # commit on master whose version in setup.py matches the tag, and the tests
-# must pass, before anything is uploaded.
+# must pass, before anything is uploaded. After the PyPI upload, a GitHub
+# Release is created for the tag, with notes from the merged PRs.
 on:
   push:
     tags: ["v*"]
@@ -70,3 +71,24 @@ jobs:
         name: dist
         path: dist/
     - uses: pypa/gh-action-pypi-publish@release/v1
+
+  github-release:
+    # Only after PyPI accepted the upload, so a GitHub Release always matches PyPI
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write  # create the release
+    steps:
+    - uses: actions/download-artifact@v4
+      with:
+        name: dist
+        path: dist/
+    - name: Create GitHub Release with notes from merged PRs
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        gh release create "$GITHUB_REF_NAME" dist/* \
+          --repo "$GITHUB_REPOSITORY" \
+          --title "Release $GITHUB_REF_NAME" \
+          --generate-notes \
+          --verify-tag
